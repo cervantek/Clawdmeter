@@ -80,6 +80,32 @@ def hook_record(data, now):
     return rec
 
 
+IDLE_EVENTS = {"Stop", "StopFailure", "SessionStart", "PostCompact"}
+BACKGROUND_EVENTS = {"SubagentStart", "SubagentStop", "PostToolUse",
+                     "PostToolUseFailure", "Notification"}
+EVENT_LOG = os.path.join(BASE_DIR, "events.log")
+EVENT_LOG_MAX = 256 * 1024
+
+
+def _log_event(sid, data, now):
+    """Append one line per hook event (for debugging what the device shows)."""
+    try:
+        if os.path.getsize(EVENT_LOG) > EVENT_LOG_MAX:
+            os.replace(EVENT_LOG, EVENT_LOG + ".1")
+    except OSError:
+        pass
+    try:
+        os.makedirs(BASE_DIR, exist_ok=True)
+        line = "%s %s %s %s %s\n" % (
+            time.strftime("%H:%M:%S", time.localtime(now)), sid[:8],
+            data.get("hook_event_name", ""), data.get("tool_name", "") or "",
+            data.get("agent_type", "") or data.get("notification_type", "") or "")
+        with open(EVENT_LOG, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except OSError:
+        pass
+
+
 def run_hook():
     data = _stdin_json()
     now = time.time()
@@ -88,11 +114,18 @@ def run_hook():
         return
     path = os.path.join(SESSIONS_DIR, sid + ".json")
     rec = hook_record(data, now)
+    _log_event(sid, data, now)
     try:
+        prev = _read_json(path)
+        # Claude Code runs small helpers after a reply ends (they show up as
+        # subagent events). Once a session has stopped, they must not make it
+        # look busy again; only a new prompt or tool call does.
+        if (rec is not None and prev.get("event") in IDLE_EVENTS
+                and rec["event"] in BACKGROUND_EVENTS):
+            return
         if rec is None:
             os.remove(path)
         else:
-            prev = _read_json(path)
             # Keep the last tool call: tools often finish in under a second,
             # the daemon holds their animation for a few seconds afterwards.
             if "tool" not in rec and prev.get("tool"):
