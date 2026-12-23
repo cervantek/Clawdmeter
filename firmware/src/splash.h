@@ -55,3 +55,9 @@ lv_obj_t* splash_get_root(void);
 // splash_mini_tick(). One mini creature at a time.
 lv_obj_t* splash_mini_create(lv_obj_t *parent, const char *anim_name, int px);
 void splash_mini_tick(void);
+
+// Corner creature: a px×px canvas that plays the same animation the
+// full-screen splash shows (or would show — the host's pick, else the last
+// one played). Returns NULL if allocation fails. Drive with splash_corner_tick().
+lv_obj_t* splash_corner_create(lv_obj_t *parent, int px);
+void splash_corner_tick(void);

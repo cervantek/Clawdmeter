@@ -258,6 +258,76 @@ void splash_mini_tick(void) {
     mini_render();
 }
 
+// ---- Corner creature: mirrors the full-screen splash's animation. ----
+static lv_obj_t  *corner_canvas = NULL;
+static uint16_t  *corner_buf = NULL;
+static int        corner_cell = 0;
+static int        corner_w = 0;
+static int        corner_anim = -1;
+static uint16_t   corner_frame = 0;
+static uint32_t   corner_started = 0;
+
+static int corner_target_anim(void) {
+    if (SPLASH_ANIM_COUNT == 0) return -1;
+    return forced_idx >= 0 ? forced_idx : (int)cur_anim;
+}
+
+static void corner_render(void) {
+    if (!corner_buf || corner_anim < 0) return;
+    const splash_anim_def_t *a = &splash_anims[corner_anim];
+    const uint8_t *cells = a->frames[corner_frame];
+    for (int gy = 0; gy < GRID; gy++) {
+        for (int gx = 0; gx < GRID; gx++) {
+            uint8_t code = cells[gy * GRID + gx];
+            uint16_t color = (a->palette && code < SPLASH_PALETTE_SIZE) ? a->palette[code] : COL_EMPTY;
+            for (int dy = 0; dy < corner_cell; dy++) {
+                uint16_t *dst = &corner_buf[(gy * corner_cell + dy) * corner_w + gx * corner_cell];
+                for (int dx = 0; dx < corner_cell; dx++) dst[dx] = color;
+            }
+        }
+    }
+    if (corner_canvas) lv_obj_invalidate(corner_canvas);
+}
+
+lv_obj_t* splash_corner_create(lv_obj_t *parent, int px) {
+    corner_cell = px / GRID;
+    if (corner_cell < 1) corner_cell = 1;
+    corner_w = GRID * corner_cell;
+#ifdef BOARD_HAS_PSRAM
+    const uint32_t caps = MALLOC_CAP_SPIRAM;
+#else
+    const uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+#endif
+    corner_buf = (uint16_t*)heap_caps_malloc(corner_w * corner_w * 2, caps);
+    if (!corner_buf) return NULL;
+    corner_canvas = lv_canvas_create(parent);
+    lv_canvas_set_buffer(corner_canvas, corner_buf, corner_w, corner_w, LV_COLOR_FORMAT_RGB565);
+    corner_anim = corner_target_anim();
+    corner_frame = 0;
+    corner_started = millis();
+    corner_render();
+    return corner_canvas;
+}
+
+void splash_corner_tick(void) {
+    if (!corner_buf) return;
+    int want = corner_target_anim();
+    if (want < 0) return;
+    if (want != corner_anim) {
+        corner_anim = want;
+        corner_frame = 0;
+        corner_started = millis();
+        corner_render();
+        return;
+    }
+    const splash_anim_def_t *a = &splash_anims[corner_anim];
+    if (a->frame_count == 0) return;
+    if (millis() - corner_started < a->holds[corner_frame]) return;
+    corner_started = millis();
+    corner_frame = (corner_frame + 1) % a->frame_count;
+    corner_render();
+}
+
 static void show_placeholder() {
     // Solid dark background + centered status label. On the direct-draw path
     // there's no canvas; the black container is the background and the LVGL

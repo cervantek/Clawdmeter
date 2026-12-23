@@ -959,8 +959,14 @@ void ui_init(void) {
     }
 
     if (L.show_logo) {
-        logo_img = lv_image_create(scr);
-        lv_image_set_src(logo_img, &logo_dsc);
+        // The corner mirrors whatever the full-screen splash is showing; the
+        // static logo is the fallback if the canvas can't be allocated.
+        const int logo_px = L.small_icons ? LOGO_SMALL_WIDTH : LOGO_WIDTH;
+        logo_img = splash_corner_create(scr, logo_px);
+        if (!logo_img) {
+            logo_img = lv_image_create(scr);
+            lv_image_set_src(logo_img, &logo_dsc);
+        }
         lv_obj_set_pos(logo_img, L.margin, L.logo_y);
     }
 
@@ -1145,6 +1151,7 @@ void ui_tick_anim(void) {
     if (current_screen != SCREEN_USAGE) return;
     update_view_state();
     if (view_state == 1) splash_mini_tick();   // animate the sleeping creature on the idle screen
+    splash_corner_tick();                      // corner creature mirrors the splash
 
     uint32_t now = lv_tick_get();
 
@@ -1201,8 +1208,13 @@ void ui_tick_anim(void) {
         (strcmp(text, "Done") == 0 || strcmp(text, "Idle") == 0 ||
          strcmp(text, "Error") == 0 || strcmp(text, "Limit reached") == 0 ||
          strcmp(text, "Needs your approval") == 0);
+    // Finished / nothing running: a still ✻ (as Claude Code shows when a reply
+    // ends) instead of the pulsing spinner.
+    const bool still = settled &&
+        (strcmp(text, "Done") == 0 || strcmp(text, "Idle") == 0);
     snprintf(buf, sizeof(buf), "%s %s%s",
-             spinner_frames[anim_spinner_idx], text, settled ? "" : "\xE2\x80\xA6");
+             still ? "\xE2\x9C\xBB" : spinner_frames[anim_spinner_idx],
+             text, settled ? "" : "\xE2\x80\xA6");
     lv_label_set_text(lbl_anim, buf);
 }
 
