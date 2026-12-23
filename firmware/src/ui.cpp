@@ -315,6 +315,31 @@ static uint32_t  demo_until_ms = 0;     // `demo` serial command: show the panel
 static lv_image_dsc_t logo_dsc;
 static screen_t current_screen = SCREEN_USAGE;
 static bool     s_ble_connected = false;   // cached BLE connection state
+// Activity reported by the host in the payload's "a" field. Once a host has
+// sent the field, the status line names what Claude Code is doing instead of
+// cycling the whimsical words (which stay for hosts that never send it).
+static bool host_reports_activity = false;
+static char host_activity[24] = "";
+
+static const char* activity_text(const char* a) {
+    static const struct { const char* anim; const char* text; } map[] = {
+        { "work think",  "Thinking" },      { "think",       "Thinking" },
+        { "work coding", "Writing code" },  { "write",       "Writing code" },
+        { "tool read",   "Reading files" }, { "tool search", "Searching" },
+        { "tool bash",   "Running a command" },
+        { "tool web",    "Browsing the web" },
+        { "subagent",    "Running a subagent" },
+        { "compact",     "Compacting" },
+        { "allow",       "Needs your approval" },
+        { "done",        "Done" },
+        { "error",       "Error" },         { "limit",       "Limit reached" },
+    };
+    if (!a || !a[0]) return "Idle";
+    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+        if (strcmp(map[i].anim, a) == 0) return map[i].text;
+    return "Working";
+}
+
 static uint32_t connected_at_ms = 0;       // when we last entered CONNECTED ("Connected" dwell)
 
 // Animation state
@@ -961,6 +986,10 @@ void ui_update(const UsageData* data) {
     if (!data->valid) return;
     last_data_ms = lv_tick_get();   // a valid usage update just landed → dot goes green
     data_received = true;
+    if (data->has_anim) {
+        host_reports_activity = true;
+        strlcpy(host_activity, data->anim, sizeof(host_activity));
+    }
 
     if (data->clock_epoch > 0) {    // daemon supplied wall-clock time → drive the title clock
         clock_base_epoch = data->clock_epoch;
@@ -1159,14 +1188,21 @@ void ui_tick_anim(void) {
         text = (anim_msg_idx & 1) ? "No data" : "Listening";
     } else if (now - connected_at_ms < 5000) {
         text = "Connected";
+    } else if (host_reports_activity) {
+        text = activity_text(host_activity);
     } else {
         text = anim_messages[anim_msg_idx];
     }
 
     // All states share the whimsical style: "<glyph> <Title-case word>…"
     static char buf[80];
-    snprintf(buf, sizeof(buf), "%s %s\xE2\x80\xA6",
-             spinner_frames[anim_spinner_idx], text);
+    // Settled host states ("Done", "Idle", ...) read as facts, not progress.
+    const bool settled = host_reports_activity && s_ble_connected &&
+        (strcmp(text, "Done") == 0 || strcmp(text, "Idle") == 0 ||
+         strcmp(text, "Error") == 0 || strcmp(text, "Limit reached") == 0 ||
+         strcmp(text, "Needs your approval") == 0);
+    snprintf(buf, sizeof(buf), "%s %s%s",
+             spinner_frames[anim_spinner_idx], text, settled ? "" : "\xE2\x80\xA6");
     lv_label_set_text(lbl_anim, buf);
 }
 
