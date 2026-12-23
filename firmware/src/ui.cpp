@@ -1225,9 +1225,14 @@ void ui_demo_hold(void) {
 }
 
 static screen_t prev_non_splash_screen = SCREEN_USAGE;
+// False while the PMU reports no battery (percent -1, not charging): the
+// icon is hidden rather than showing a permanently empty cell.
+static bool battery_present = true;
+
 static void apply_battery_visibility(void) {
     if (!battery_img) return;
-    if (current_screen == SCREEN_SPLASH) lv_obj_add_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
+    if (current_screen == SCREEN_SPLASH || !battery_present)
+        lv_obj_add_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
     else                                  lv_obj_clear_flag(battery_img, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -1345,6 +1350,7 @@ void ui_set_pairing_rejected(bool rejected) {
 
 void ui_update_battery(int percent, bool charging) {
     if (!battery_img) return;
+    battery_present = charging || percent >= 0;
     int idx;
     if (charging) {
         idx = 4;
