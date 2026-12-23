@@ -286,22 +286,36 @@ async def main() -> None:
         loop.add_signal_handler(sig, _stop)
 
     log("=== Clawdmeter activity bridge (macOS, hooks + status line) ===")
+    # Asking macOS whether the device is connected is local and cheap, so
+    # that check runs every few seconds: a device that was unplugged shows
+    # data again moments after it reconnects. Only failed connection
+    # attempts back off.
+    NOT_HELD_WAIT = 3
     backoff = 1
     skip_addr = None
+    not_held_logged = False
     while not stop_event.is_set():
-        target = await base.discover_target(skip_addr=skip_addr)
+        target = await base.retrieve_connected_macos(skip_addr=skip_addr)
         skip_addr = None
-        if target is not None:
+        if target is None:
+            if not not_held_logged:
+                log("Device not connected to this Mac; checking every "
+                    f"{NOT_HELD_WAIT}s")
+                not_held_logged = True
+            wait = NOT_HELD_WAIT
+        else:
+            not_held_logged = False
             ok = await connect_and_run(target, stop_event)
             if ok:
                 backoff = 1
                 continue
             skip_addr = target.address
+            wait = backoff
+            backoff = min(backoff * 2, 15)
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=backoff)
+            await asyncio.wait_for(stop_event.wait(), timeout=wait)
         except asyncio.TimeoutError:
             pass
-        backoff = min(backoff * 2, 60)
 
 
 if __name__ == "__main__":
