@@ -284,6 +284,8 @@ static lv_obj_t* lbl_session_pct;
 static lv_obj_t* lbl_session_label;
 static lv_obj_t* lbl_session_reset;
 static lv_obj_t* bar_weekly;
+static lv_obj_t* pace_session = nullptr;  // pace markers; bars only, null on round panels
+static lv_obj_t* pace_weekly  = nullptr;
 static lv_obj_t* lbl_weekly_pct;
 static lv_obj_t* lbl_weekly_label;
 static lv_obj_t* lbl_weekly_reset;
@@ -528,6 +530,50 @@ static lv_obj_t* make_bar(lv_obj_t* parent, int x, int y, int w, int h) {
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_INDICATOR);
     lv_obj_set_style_radius(bar, 6, LV_PART_INDICATOR);
     return bar;
+}
+
+// Pace marker: a black vertical line across a usage bar at the share of the
+// window that has already elapsed, i.e. where the fill would be if the limit
+// were being used up evenly. Black alone vanishes on the dark unfilled track,
+// so it gets a thin light edge on both sides.
+static lv_obj_t* make_pace_marker(lv_obj_t* panel) {
+    const int edge = L.bar_h >= 20 ? 2 : 1;
+    const int core = L.bar_h >= 20 ? 4 : 2;
+    lv_obj_t* m = lv_obj_create(panel);
+    lv_obj_remove_style_all(m);
+    lv_obj_set_size(m, core + 2 * edge, L.bar_h);
+    lv_obj_set_pos(m, 0, L.usage_bar_y);
+    lv_obj_set_style_bg_color(m, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(m, edge, 0);
+    lv_obj_set_style_border_side(m, (lv_border_side_t)(LV_BORDER_SIDE_LEFT | LV_BORDER_SIDE_RIGHT), 0);
+    lv_obj_set_style_border_color(m, COL_DIM, 0);
+    lv_obj_set_style_border_opa(m, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(m, LV_OBJ_FLAG_CLICKABLE);   // taps go to the panel
+    lv_obj_add_flag(m, LV_OBJ_FLAG_HIDDEN);
+    return m;
+}
+
+// Move a pace marker to `pct` of its bar; negative hides it.
+static void set_pace_marker(lv_obj_t* m, int pct) {
+    if (!m) return;
+    if (pct < 0) {
+        lv_obj_add_flag(m, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    const int bar_w = L.content_w - 2 * L.panel_pad_x;
+    const int w     = lv_obj_get_style_width(m, LV_PART_MAIN);
+    int x = bar_w * pct / 100 - w / 2;
+    if (x > bar_w - w) x = bar_w - w;
+    if (x < 0) x = 0;
+    lv_obj_set_x(m, x);
+    lv_obj_clear_flag(m, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Elapsed share (0-100) of a window that resets in `mins_left`.
+static int elapsed_pct(int mins_left, int window_mins) {
+    const int pct = 100 - (mins_left * 100) / window_mins;
+    return pct < 0 ? 0 : pct > 100 ? 100 : pct;
 }
 
 // Ring gauge for round panels — the counterpart of make_bar(). Not clickable,
@@ -898,6 +944,7 @@ static void init_usage_screen(lv_obj_t* scr) {
         panel_session = make_usage_panel(usage_group, L.content_y, "Current",
                          &lbl_session_pct, &lbl_session_label,
                          &bar_session, &lbl_session_reset);
+        pace_session = make_pace_marker(panel_session);
 
         // Enterprise-only overlays inside panel_session — hidden until enterprise data arrives
         lbl_session_pct_sym = lv_label_create(panel_session);
@@ -923,6 +970,7 @@ static void init_usage_screen(lv_obj_t* scr) {
                          L.content_y + L.usage_panel_h + L.usage_panel_gap, "Weekly",
                          &lbl_weekly_pct, &lbl_weekly_label,
                          &bar_weekly, &lbl_weekly_reset);
+        pace_weekly = make_pace_marker(panel_weekly);
     }
     // Recolor enabled so enterprise period box can color pace and reset separately
     lv_label_set_recolor(lbl_weekly_reset, true);
@@ -1028,10 +1076,8 @@ void ui_update(const UsageData* data) {
     // Elapsed share of the window/period — the yardstick for pace.
     int time_pct = data->time_pct;
     if (single) {
-        const int window_mins = weekly_only ? 7 * 24 * 60 : 5 * 60;
-        time_pct = (top_mins < 0) ? 0 : 100 - (top_mins * 100) / window_mins;
-        if (time_pct < 0)   time_pct = 0;
-        if (time_pct > 100) time_pct = 100;
+        time_pct = (top_mins < 0) ? 0
+                                  : elapsed_pct(top_mins, weekly_only ? 7 * 24 * 60 : 5 * 60);
     }
 
     const bool limited = strcmp(data->status, "rejected") == 0 || top_pct >= 100.0f;
@@ -1087,6 +1133,18 @@ void ui_update(const UsageData* data) {
     }
 
     set_gauge(bar_session, s_pct, pct_color(top_pct));
+
+    // Pace markers. No minutes left means no window is running (the 5-hour one
+    // only starts with the first message), so there is no pace to show. In the
+    // big layouts the lower bar already *is* the elapsed time.
+    const int s_mins = data->session_reset_mins, w_mins = data->weekly_reset_mins;
+    if (big) {
+        set_pace_marker(pace_session, (ent || top_mins > 0) ? time_pct : -1);
+        set_pace_marker(pace_weekly, -1);
+    } else {
+        set_pace_marker(pace_session, s_mins > 0 ? elapsed_pct(s_mins, 5 * 60) : -1);
+        set_pace_marker(pace_weekly,  w_mins > 0 ? elapsed_pct(w_mins, 7 * 24 * 60) : -1);
+    }
 
     if (big) {
         // Time box: elapsed % + pace-coloured bar + "<pace> - <when it resets>"
