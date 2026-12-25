@@ -3,6 +3,8 @@
 #include <math.h>
 #include "ESP_I2S.h"
 #include "es8311.h"
+#include "greeting_pcm.h"   // 44.1 kHz 16-bit mono
+#include "evening_pcm.h"    // same
 #include "bell_pcm.h"   // const uint8_t bell_pcm[] / bell_pcm_len — 44.1 kHz 16-bit stereo
 
 // Shared ES8311 chime engine. See chime.h. Adapted from the original 2.16
@@ -63,6 +65,39 @@ void chime_play(void) {
     if (xTaskCreatePinnedToCore(chime_task, "chime", 4096, nullptr, 1, nullptr, 0) != pdPASS)
         playing = false;   // couldn't spawn — stay silent rather than wedge the flag
 }
+
+static const int16_t* voice_pcm = nullptr;
+static uint32_t       voice_samples = 0;
+
+static void voice_task(void* arg) {
+    if (cfg.amp_enable) cfg.amp_enable(true);
+    delay(8);
+    static int16_t frames[256 * 2];            // mono clip -> stereo I2S
+    for (uint32_t done = 0; done < voice_samples; ) {
+        uint32_t chunk = voice_samples - done;
+        if (chunk > 256) chunk = 256;
+        for (uint32_t i = 0; i < chunk; i++)
+            frames[i * 2] = frames[i * 2 + 1] = voice_pcm[done + i];
+        i2s.write((uint8_t*)frames, chunk * 4);
+        done += chunk;
+    }
+    delay(20);
+    if (cfg.amp_enable) cfg.amp_enable(false);
+    playing = false;
+    vTaskDelete(nullptr);
+}
+
+static void play_voice(const int16_t* pcm, uint32_t samples) {
+    if (!ready || playing) return;
+    voice_pcm = pcm;
+    voice_samples = samples;
+    playing = true;
+    if (xTaskCreatePinnedToCore(voice_task, "voice", 4096, nullptr, 1, nullptr, 0) != pdPASS)
+        playing = false;
+}
+
+void chime_play_greeting(void) { play_voice(greeting_pcm, greeting_pcm_samples); }
+void chime_play_evening(void)  { play_voice(evening_pcm, evening_pcm_samples); }
 
 // ---- Synthesized UI cues (see chime.h) ----
 

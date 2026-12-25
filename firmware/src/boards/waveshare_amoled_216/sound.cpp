@@ -18,7 +18,7 @@ void sound_hal_init(void) {
     pinMode(SND_PA_PIN, OUTPUT);
     const ChimeConfig cfg = {
         SND_I2S_MCLK, SND_I2S_BCLK, SND_I2S_WS, SND_I2S_DOUT, SND_I2S_DIN,
-        SND_SAMPLE_RATE, SND_ES8311_ADDR, 65, amp_enable
+        SND_SAMPLE_RATE, SND_ES8311_ADDR, 75, amp_enable
     };
     chime_init(cfg);
 }
@@ -28,5 +28,7 @@ void sound_hal_tick(void)       { chime_tick(); }
 
 void sound_hal_play_pair_armed(void) { chime_play_cue(CHIME_CUE_PAIR_ARMED); }
 void sound_hal_play_paired(void)     { chime_play_cue(CHIME_CUE_PAIRED); }
+void sound_hal_play_greeting(void)   { chime_play_greeting(); }
+void sound_hal_play_evening(void)   { chime_play_evening(); }
 
 #endif  // BOARD_HAS_SOUND

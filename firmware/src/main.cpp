@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <Preferences.h>
 #include <Wire.h>
 #include <lvgl.h>
 #include <ArduinoJson.h>
@@ -171,6 +172,8 @@ static bool parse_json(const char* json, UsageData* out) {
     }
     strlcpy(out->status, doc["st"] | "unknown", sizeof(out->status));
     out->chime = doc["c"] | false;   // absent (old daemon / chime off) → stay silent
+    out->greet_day = doc["g"] | 0L;
+    out->evening_day = doc["e"] | 0L;
     const char* acct = doc["acct"] | "pro";
     out->enterprise = (strcmp(acct, "ent") == 0);
     // acct "week" is the upstream Clawdmeter app's way of saying "no 5-hour
@@ -196,6 +199,26 @@ static bool parse_json(const char* json, UsageData* out) {
     return true;
 }
 
+// Spoken messages (morning greeting, 5 PM reminder), each once per day. The host repeats the day (YYYYMMDD) on every
+// payload while one is due, so a lost write costs nothing; the last day
+// spoken lives in NVS, so neither side restarting repeats it.
+static void speak_once_a_day(long day, long& last, const char* key, void (*play)(void)) {
+    if (day <= 0 || day == last) return;
+    Preferences p;
+    if (last < 0 && p.begin("greet", true)) {
+        last = p.getLong(key, 0);
+        p.end();
+        if (day == last) return;
+    }
+    last = day;
+    if (p.begin("greet", false)) {
+        p.putLong(key, day);
+        p.end();
+    }
+    Serial.printf("speaking: %s (%ld)\n", key, day);
+    play();
+}
+
 // Take one usage payload (from BLE, or a canned one from the `demo` serial
 // command) through the whole pipeline: parse, usage-rate tracking, chime,
 // host-driven animation, UI. Returns false if the JSON didn't parse.
@@ -218,6 +241,9 @@ static bool handle_payload(const char* json) {
         Serial.println("limit reset detected — chime");
         sound_hal_play_reset();
     }
+    static long last_greet = -1, last_evening = -1;   // -1 = not read from NVS yet
+    speak_once_a_day(usage.greet_day, last_greet, "day", sound_hal_play_greeting);
+    speak_once_a_day(usage.evening_day, last_evening, "evening", sound_hal_play_evening);
     // Host-driven animation. Sent only when the host is configured to
     // mirror its desktop buddy; absent → "" → device keeps deciding.
     splash_set_anim(usage.anim);
@@ -247,6 +273,10 @@ static void run_demo(const char* name) {
         {"s",    "{\"s\":64,\"sr\":95,\"w\":0,\"wr\":-1,\"st\":\"allowed\",\"lim\":\"s\",\"ok\":true}"},
         // Enterprise spending limit
         {"ent",  "{\"s\":31,\"sr\":20000,\"w\":0,\"wr\":0,\"st\":\"allowed\",\"acct\":\"ent\",\"tp\":54,\"pd\":30,\"rd\":\"Dec 1\",\"ok\":true}"},
+        // Spoken messages, through the once-per-day check (the `greet` and
+        // `evening` commands skip it)
+        {"greet","{\"s\":4,\"sr\":280,\"w\":18,\"wr\":6200,\"st\":\"allowed\",\"g\":1,\"ok\":true}"},
+        {"evening","{\"s\":4,\"sr\":280,\"w\":18,\"wr\":6200,\"st\":\"allowed\",\"e\":1,\"ok\":true}"},
         // What a daemon from before "lim" sends
         {"old",  "{\"s\":42,\"sr\":187,\"w\":18,\"wr\":6200,\"st\":\"allowed\",\"ok\":true}"},
         // Weekly-only from a host that predates "lim": only sr = -1 gives it away
@@ -261,7 +291,7 @@ static void run_demo(const char* name) {
             return;
         }
     }
-    Serial.println("DEMO_UNKNOWN (sw, w, wover, wlim, week, weeks, s, ent, old, oldw)");
+    Serial.println("DEMO_UNKNOWN (sw, w, wover, wlim, week, weeks, s, ent, greet, evening, old, oldw)");
 }
 
 // ---- Serial command buffer ----
@@ -332,6 +362,8 @@ static void check_serial_cmd() {
             cmd_buf[cmd_pos] = '\0';
             if (strcmp(cmd_buf, "screenshot") == 0) send_screenshot();
             else if (strcmp(cmd_buf, "buzz") == 0)  sound_hal_play_reset();
+            else if (strcmp(cmd_buf, "greet") == 0) sound_hal_play_greeting();
+            else if (strcmp(cmd_buf, "evening") == 0) sound_hal_play_evening();
             // Play the charge overlay without touching the cable — the real
             // trigger needs a USB transition, which is awkward to produce on a
             // device that is being flashed over that same cable.

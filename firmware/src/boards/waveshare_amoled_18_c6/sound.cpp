@@ -12,3 +12,5 @@ void sound_hal_tick(void) {}
 void sound_hal_play_reset(void) {}
 void sound_hal_play_pair_armed(void) {}
 void sound_hal_play_paired(void) {}
+void sound_hal_play_greeting(void) {}
+void sound_hal_play_evening(void) {}

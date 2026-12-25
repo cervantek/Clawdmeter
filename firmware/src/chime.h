@@ -29,6 +29,10 @@ bool chime_init(const ChimeConfig& cfg);
 // or already playing.
 void chime_play(void);
 
+// Queue a spoken clip (greeting_pcm.h / evening_pcm.h). Same rules as chime_play().
+void chime_play_greeting(void);
+void chime_play_evening(void);
+
 // Short UI cues for the hold-to-pair gesture. Synthesized on the fly instead
 // of embedded as PCM — two more clips would cost far more flash than the
 // oscillator costs code, and these want to be plain beeps, not bells.

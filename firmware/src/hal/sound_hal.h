@@ -12,6 +12,8 @@
 void sound_hal_init(void);
 void sound_hal_tick(void);
 void sound_hal_play_reset(void);
+void sound_hal_play_greeting(void);   // spoken morning greeting
+void sound_hal_play_evening(void);    // spoken 5 PM reminder
 
 // Feedback for the hold-to-pair gesture, which is otherwise blind: the user
 // holds a button for three seconds with nothing to go by. armed() fires the

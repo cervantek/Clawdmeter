@@ -12,6 +12,8 @@ struct UsageData {
                              // daemons). Exactly one true → single-limit layout.
     char status[16];         // "allowed", "allowed_warning", "rejected", etc.
     bool chime;              // play the session-reset chime; false unless daemon opts in
+    long greet_day;          // YYYYMMDD when the host wants the morning greeting; 0 = no
+    long evening_day;        // same for the 5 PM reminder
     bool enterprise;         // true = Enterprise spending-limit account
     int time_pct;            // 0-100: fraction of billing period elapsed (Enterprise)
     int period_days;         // total billing period length in days (Enterprise)

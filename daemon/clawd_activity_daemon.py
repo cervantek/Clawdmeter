@@ -19,7 +19,9 @@ import json
 import signal
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from bleak import BleakClient
 from bleak.exc import BleakError
@@ -38,6 +40,16 @@ TOOL_HOLD_S = 5.0       # ...and a finished tool's animation this long
 DONE_HOLD_S = 180.0     # "done" shows for 3 min, then the device decides
 WORK_STALE_S = 600.0    # a working state without any new event is stale
 ALLOW_STALE_S = 1800.0  # unanswered permission prompt
+
+# Morning greeting: spoken once a day on the first Claude Code activity in
+# this window. It starts at 5 so late-night work doesn't use it up.
+GREET_TZ = ZoneInfo("America/Los_Angeles")
+GREET_FROM_H, GREET_UNTIL_H = 5, 10
+# "Done for the day?" reminder: weekdays at 5 PM if Claude Code is working. A
+# few minutes of slack cover the pause between two prompts. States that can sit
+# there with nobody around don't count as working.
+EVENING_H, EVENING_MINUTES = 17, 5
+NOT_WORKING = {"allow", "error", "limit"}
 
 # Tool name -> animation. Anything not listed counts as coding/writing.
 TOOL_ANIM = {
@@ -200,6 +212,23 @@ def usage_payload(now: float) -> dict | None:
     return payload
 
 
+def speech_fields(now: float, anim: str) -> dict:
+    """Spoken messages due now, as payload fields holding today's YYYYMMDD.
+
+    "g" = morning greeting, "e" = weekday 5 PM reminder. Repeated on every
+    payload while due; the device speaks each once per day."""
+    if not anim:
+        return {}
+    t = datetime.fromtimestamp(now, GREET_TZ)
+    day = t.year * 10000 + t.month * 100 + t.day
+    if GREET_FROM_H <= t.hour < GREET_UNTIL_H:
+        return {"g": day}
+    if (t.weekday() < 5 and t.hour == EVENING_H and t.minute < EVENING_MINUTES
+            and anim not in NOT_WORKING):
+        return {"e": day}
+    return {}
+
+
 # --------------------------------------------------------------------------
 # BLE loop
 # --------------------------------------------------------------------------
@@ -226,6 +255,7 @@ async def connect_and_run(target, stop_event: asyncio.Event) -> bool:
     used = False
     last_usage_send = 0.0
     sent_anim: str | None = None
+    sent_speech: dict = {}
     sent_anim_at = 0.0
     waiting_logged = False
     try:
@@ -233,6 +263,7 @@ async def connect_and_run(target, stop_event: asyncio.Event) -> bool:
             now = time.time()
             usage = usage_payload(now)
             want = pick_anim(now, usage)
+            speech = speech_fields(now, want)
 
             due_usage = (session.refresh_requested.is_set()
                          or now - last_usage_send >= POLL_INTERVAL)
@@ -248,15 +279,17 @@ async def connect_and_run(target, stop_event: asyncio.Event) -> bool:
                     log("No usage from Claude Code's status line yet — "
                         "send a message in Claude Code to populate it")
                     waiting_logged = True
-            elif due_usage or anim_change:
+            elif due_usage or anim_change or (speech and speech != sent_speech):
                 session.refresh_requested.clear()
                 payload = dict(usage)
                 send_anim = want if (anim_change or sent_anim is None) else sent_anim
                 payload["a"] = send_anim
+                payload.update(speech)
                 if await session.write_payload(payload):
                     used = True
                     if send_anim != sent_anim:
                         sent_anim, sent_anim_at = send_anim, now
+                    sent_speech = speech
                     if due_usage:
                         last_usage_send = now
                 waiting_logged = False
